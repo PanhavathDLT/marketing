@@ -22,13 +22,25 @@ The trigger is **Customer B applying the referral code** via `POST /customer/ref
 | Scenario | Customer B (referee) | Customer A (referrer) |
 |---|---|---|
 | **No active REFERRAL mission** | Gets `refereeBonus` from config (auto, instant) | Gets `referrerBonus` from config (auto, instant) |
-| **Active REFERRAL mission** | Gets `refereeBonus` from config (auto, instant) | Gets mission progress recorded → must **claim** the mission to earn points |
+| **Active mission, referrer still IN_PROGRESS** | Gets `refereeBonus` from config (auto, instant) | Gets mission progress recorded → must **claim** the mission to earn points |
+| **Active mission, referrer already CLAIMABLE or CLAIMED** | Gets `refereeBonus` from config (auto, instant) | Gets `referrerBonus` from config (auto, instant) — falls back to auto bonus |
 
 Key rules:
 - **Referee always gets the config bonus** — regardless of mission state.
-- **Referrer auto bonus only fires when no mission is active.** Once a REFERRAL mission exists, the config bonus is suppressed for the referrer so they aren't double-rewarded.
+- **Referrer auto bonus fires when no active mission exists, OR when all active missions are already completed (CLAIMABLE/CLAIMED).** This ensures the referrer keeps earning on every new referral even after finishing the mission.
+- While the referrer's mission is `IN_PROGRESS`, the auto bonus is suppressed so they aren't double-rewarded.
 - A code can only be applied once per customer (enforced by `referredById` uniqueness).
 - A customer cannot apply their own code.
+
+> **To revert to original behaviour** (auto bonus fully suppressed whenever any active mission exists, regardless of the referrer's progress): in `src/modules/reward/reward.service.ts`, replace the `missionProgressed` block with:
+> ```typescript
+> const referrerBonus = activeMissions.length === 0 ? (config?.referrerBonus ?? 0) : 0;
+> await this.repo.applyReferralCodeWithBonus(customerId, referrer.id, referrer.userId, refereeBonus, referrerBonus);
+> for (const mission of activeMissions) {
+>   await this.missionRepo.recordProgress(referrer.userId, mission);
+> }
+> ```
+> And remove `awardReferrerBonus` from `reward.repository.ts`.
 
 ---
 
@@ -39,7 +51,7 @@ Managed via `GET/PATCH /api/v1/admin/settings/referral`.
 | Field | Description |
 |---|---|
 | `refereeBonus` | Points auto-awarded to the referee (Customer B) on code apply |
-| `referrerBonus` | Points auto-awarded to the referrer (Customer A) when no active REFERRAL mission |
+| `referrerBonus` | Points auto-awarded to the referrer (Customer A) when no active mission, or when their active mission is already completed |
 
 Both default to `0`. Set them to `0` to effectively disable auto-bonus for either side.
 
@@ -48,10 +60,10 @@ Both default to `0`. Set them to `0` to effectively disable auto-bonus for eithe
 ## Mission Integration
 
 When admin creates a REFERRAL-type campaign mission:
-- `referrerBonus` is automatically suppressed (set to 0 at apply time).
-- Referrer (Customer A) gets one progress increment on every referral code applied by their referees.
+- While referrer's mission is `IN_PROGRESS`: auto `referrerBonus` is suppressed; each referral increments mission progress instead.
 - When `progress >= requiredCount`, mission status becomes `CLAIMABLE`.
 - Referrer must open the app and claim the mission to receive the mission's `points`.
+- Once the mission is `CLAIMABLE` or `CLAIMED`: subsequent referrals fall back to awarding `referrerBonus` automatically on each new referral.
 
 REFERRAL mission progress is **not** triggered by `POST /customer/missions/complete` — it is wired internally to `POST /customer/referral/apply`.
 
@@ -82,7 +94,7 @@ REFERRAL mission progress is **not** triggered by `POST /customer/missions/compl
 }
 ```
 
-`referrerBonus` will be `0` when a REFERRAL mission is active (referrer earns through the mission instead).
+`referrerBonus` will be `0` when a REFERRAL mission is active **and** the referrer's mission is still `IN_PROGRESS` (they earn through the mission instead). Once their mission is `CLAIMABLE` or `CLAIMED`, `referrerBonus` returns to the config value.
 
 **Error responses**
 

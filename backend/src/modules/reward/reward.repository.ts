@@ -116,6 +116,28 @@ export class RewardRepository {
     });
   }
 
+  async awardReferrerBonus(
+    referrerUserId: number,
+    referrerProfileId: number,
+    bonus: number,
+  ): Promise<void> {
+    if (bonus <= 0) return;
+    await this.prisma.$transaction([
+      this.prisma.customerProfile.update({
+        where: { id: referrerProfileId },
+        data: { points: { increment: bonus } },
+      }),
+      this.prisma.pointsHistory.create({
+        data: {
+          customerId: referrerUserId,
+          source: 'REFERRAL',
+          title: 'Referral bonus',
+          points: bonus,
+        },
+      }),
+    ]);
+  }
+
   getPointsHistory(customerId: number): Promise<PointsHistory[]> {
     return this.prisma.pointsHistory.findMany({
       where: { customerId },

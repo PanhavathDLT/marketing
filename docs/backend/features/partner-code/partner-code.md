@@ -85,28 +85,25 @@ The existing `POST /customer/referral/apply` endpoint is extended to also check 
 
 ---
 
-### Step 4 — LOS fires conversion events
+### Step 4 — Mobile fires conversion events
 
-When a customer who was onboarded via a partner code later submits a loan application or gets approved, the **LOS backend** fires:
+When a customer who was onboarded via a partner code later submits a loan application or gets approved, the **mobile app** fires:
 
 ```
-POST /api/v1/los/missions/complete
-X-Client-Id:     los-backend
-X-Client-Secret: <secret>
+POST /api/v1/customer/missions/complete
+Authorization: Bearer <customer-jwt>
 
 {
-  "losUserId": 891,
   "missionType": "APPLICATION_SUBMISSION"   // or "LOAN_APPROVAL"
 }
 ```
 
 The handler:
-1. Resolves `losUserId` → `User.id` (auto-creates a `CustomerProfile` if the customer is not yet in the marketing DB).
-2. Triggers active missions for the given `missionType`.
-3. For `APPLICATION_SUBMISSION` and `LOAN_APPROVAL` only — queries `PartnerCodeUsage` for this customer; if a row exists, creates a `PartnerConversion` row: `{ partnerCodeId, customerId, eventType, occurredAt }`.
-4. This is append-only — APPLICATION and APPROVAL each create their own row.
+1. For `APPLICATION_SUBMISSION` and `LOAN_APPROVAL` only — queries `PartnerCodeUsage` for this customer; if a row exists, creates a `PartnerConversion` row: `{ partnerCodeId, customerId, eventType, occurredAt }`. This step runs **before** any mission look-up so conversion is recorded even when no active mission of that type exists.
+2. Triggers active missions for the given `missionType` (unchanged behaviour).
+3. Conversion insert is idempotent — inserting the same `(partnerCodeId, customerId, eventType)` a second time is a no-op, so a customer who submits multiple applications only counts once per event type.
 
-Always returns `200` — LOS flows must not break because of marketing state.
+Always returns `200` — mobile flows must not break because of marketing state.
 
 ---
 
@@ -284,20 +281,20 @@ src/modules/los/
 
 ---
 
-## LOS Endpoint
+## Mobile Mission Endpoint
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `POST` | `/api/v1/los/missions/complete` | `X-Client-Id` + `X-Client-Secret` | Trigger mission progress + record partner conversion |
+| `POST` | `/api/v1/customer/missions/complete` | Customer JWT | Trigger mission progress + record partner conversion |
 
 Body:
 ```json
-{ "losUserId": 891, "missionType": "APPLICATION_SUBMISSION" }
+{ "missionType": "APPLICATION_SUBMISSION" }
 ```
 
-Valid `missionType` values: `REFERRAL`, `APPLICATION_SUBMISSION`, `LOAN_APPROVAL`, `REPAYMENT`, `COMPLETE_FORM1`–`COMPLETE_FORM4`.
+Valid `missionType` values: `APPLICATION_SUBMISSION`, `LOAN_APPROVAL`, `REPAYMENT`, `COMPLETE_FORM1`–`COMPLETE_FORM4`. (`REFERRAL` is excluded — recorded automatically inside `POST /customer/referral/apply`.)
 
-Partner conversions are only recorded for `APPLICATION_SUBMISSION` and `LOAN_APPROVAL`.
+Partner conversions are only recorded for `APPLICATION_SUBMISSION` and `LOAN_APPROVAL`, and are idempotent per event type.
 
 ---
 

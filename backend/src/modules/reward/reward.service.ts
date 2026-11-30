@@ -188,19 +188,32 @@ export class RewardService {
       ]);
 
       const refereeBonus = config?.refereeBonus ?? 0;
-      // Referrer gets auto bonus only when no active REFERRAL mission exists.
-      const referrerBonus = activeMissions.length === 0 ? (config?.referrerBonus ?? 0) : 0;
+      const autoReferrerBonus = config?.referrerBonus ?? 0;
 
+      // Link referee and award referee joining bonus (referrer bonus handled below).
       await this.repo.applyReferralCodeWithBonus(
         customerId,
         referrer.id,
         referrer.userId,
         refereeBonus,
-        referrerBonus,
+        0,
       );
 
+      // Try to advance the referrer's active REFERRAL missions.
+      // recordProgress returns null when the mission is already CLAIMABLE/CLAIMED.
+      let missionProgressed = false;
       for (const mission of activeMissions) {
-        await this.missionRepo.recordProgress(referrer.userId, mission);
+        const row = await this.missionRepo.recordProgress(referrer.userId, mission);
+        if (row !== null) missionProgressed = true;
+      }
+
+      // Award auto referrer bonus when:
+      //   - no active REFERRAL mission exists, OR
+      //   - all active missions are already completed (no progress was recorded).
+      // This ensures the referrer keeps earning on every new referral even after
+      // completing the mission.
+      if (!missionProgressed) {
+        await this.repo.awardReferrerBonus(referrer.userId, referrer.id, autoReferrerBonus);
       }
 
       // Same response shape as partner code path so mobile needs no code change
