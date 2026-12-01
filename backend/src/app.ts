@@ -9,7 +9,7 @@ import prisma from './lib/prisma.js';
 
 const app: Application = express();
 
-app.use(cors());
+app.use(cors(env.CORS_ORIGINS?.length ? { origin: env.CORS_ORIGINS } : undefined));
 app.use(express.json());
 
 // Serve locally-uploaded files

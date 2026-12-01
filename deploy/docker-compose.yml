@@ -1,0 +1,74 @@
+# One compose file for BOTH environments. The project name (-p) and env file decide which one:
+#
+#   docker compose -p prod  --env-file deploy/.env.prod  -f deploy/docker-compose.yml up -d --build
+#   docker compose -p stage --env-file deploy/.env.stage -f deploy/docker-compose.yml up -d --build
+#
+# -p gives each environment its own container names (prod-api-1 / stage-api-1),
+# its own private network, and its own database volume (prod_db_data / stage_db_data).
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
+    volumes:
+      - db_data:/var/lib/postgresql/data # data survives container restarts/rebuilds
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: ${DB_MEM_LIMIT:-1g}
+    # No "ports:" → the database is reachable only by the api container, never from outside.
+
+  api:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy # wait for Postgres before running migrations
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      # "db" is the service name above — Docker's network turns it into the container's address
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      APP_URL: ${API_PUBLIC_URL:?set API_PUBLIC_URL}
+      CORS_ORIGINS: ${WEB_PUBLIC_URL:?set WEB_PUBLIC_URL}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1h}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      BCRYPT_SALT_ROUNDS: ${BCRYPT_SALT_ROUNDS:-12}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-db}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      LOS_CLIENT_ID: ${LOS_CLIENT_ID:-}
+      LOS_CLIENT_SECRET: ${LOS_CLIENT_SECRET:-}
+    ports:
+      - "127.0.0.1:${API_PORT:?set API_PORT}:4000" # only this machine (Nginx later) can reach it
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: ${API_MEM_LIMIT:-768m}
+
+  web:
+    build:
+      context: ../frontend
+      args:
+        # Baked into the browser bundle at build time → each environment gets its own build
+        NEXT_PUBLIC_API_URL: ${API_PUBLIC_URL}/api/v1
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${WEB_PORT:?set WEB_PORT}:3000"
+    mem_limit: ${WEB_MEM_LIMIT:-512m}
+
+volumes:
+  db_data:

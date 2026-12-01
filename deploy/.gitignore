@@ -1,0 +1,3 @@
+# Real env files hold passwords and secrets — only the *.example files are committed
+.env.prod
+.env.stage

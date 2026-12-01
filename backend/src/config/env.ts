@@ -23,6 +23,13 @@ const envSchema = z.object({
   STORAGE_DRIVER: z.enum(['local', 'cloudinary', 'db', 's3']).default('db'),
   APP_URL: z.string().url().default('http://localhost:3000'),
 
+  // Comma-separated browser origins allowed to call the API (e.g. the admin dashboard).
+  // Unset → all origins allowed (local dev). Mobile/server clients are not affected by CORS.
+  CORS_ORIGINS: z
+    .string()
+    .optional()
+    .transform((v) => v?.split(',').map((o) => o.trim()).filter(Boolean)),
+
   // Cloudinary (required only when STORAGE_DRIVER=cloudinary)
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
